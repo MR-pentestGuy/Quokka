@@ -6,13 +6,13 @@
 //! (`crate::io_util::mmap_readonly`) so 70B+ sharded models run comfortably on laptops.
 //!
 //! ## Supported Diff Modes
-//! - **Safetensors ↔ Safetensors** ([`diff_safetensors_models`](crate::forensics::diff::diff_safetensors_models)):
+//! - **Safetensors ↔ Safetensors** ([`diff::diff_safetensors_models`]):
 //!   Handles sharded float models and Apple MLX affine-quantized (`U32` + `*.scales` + `*.biases`)
 //!   vs FP16/BF16/F32 base models.
-//! - **GGUF ↔ GGUF** ([`diff_gguf_models`](crate::forensics::diff::diff_gguf_models)): Diffs
+//! - **GGUF ↔ GGUF** ([`diff::diff_gguf_models`]): Diffs
 //!   embedded chat templates, vocabularies, tensor inventories, float weights, and quantized
 //!   block scales/payload change rates.
-//! - **Cross-Format GGUF ↔ Safetensors** ([`diff_gguf_vs_safetensors`](crate::forensics::diff::diff_gguf_vs_safetensors)):
+//! - **Cross-Format GGUF ↔ Safetensors** ([`diff::diff_gguf_vs_safetensors`]):
 //!   Maps canonical GGUF tensor names (`blk.L.ffn_down.weight`) to Hugging Face names
 //!   (`model.layers.L.mlp.down_proj.weight`), dequantizes GGML blocks on the fly, and diffs
 //!   against float Safetensors weights + HF tokenizer/chat templates.
