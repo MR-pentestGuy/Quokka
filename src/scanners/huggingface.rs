@@ -456,10 +456,9 @@ pub fn extract_quant_config_hint(config_json: &str) -> Option<QuantConfigHint> {
     let (qobj, default_method) =
         if let Some(qc) = obj.get("quantization_config").and_then(|v| v.as_object()) {
             (qc, None)
-        } else if let Some(mq) = obj.get("quantization").and_then(|v| v.as_object()) {
-            (mq, Some("mlx".to_string()))
         } else {
-            return None;
+            let mq = obj.get("quantization").and_then(|v| v.as_object())?;
+            (mq, Some("mlx".to_string()))
         };
 
     let method = qobj

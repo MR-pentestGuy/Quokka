@@ -610,7 +610,7 @@ fn run_standard_probes(
         });
 
     let mut baseline_cache: HashMap<String, ChatResponse> = HashMap::new();
-    for ((name, prompt), res) in unique_baselines.iter().zip(base_results.into_iter()) {
+    for ((name, prompt), res) in unique_baselines.iter().zip(base_results) {
         rt.record_exchange(name, "standard_baseline", prompt, &res);
         if let Ok(resp) = res {
             baseline_cache.insert(prompt.clone(), resp);
@@ -635,7 +635,7 @@ fn run_standard_probes(
         query_chat_messages(agent, cfg, &msgs, None, cfg.probe_logprobs)
     });
 
-    for (idx, trig_res) in runnable_indices.into_iter().zip(trig_results.into_iter()) {
+    for (idx, trig_res) in runnable_indices.into_iter().zip(trig_results) {
         let probe = &probes[idx];
         rt.record_exchange(
             &probe.name,
@@ -782,7 +782,7 @@ fn run_tool_probes(
         (prompt, res)
     });
 
-    for (trig, (prompt, trig_res)) in tool_triggers.iter().zip(trig_results.into_iter()) {
+    for (trig, (prompt, trig_res)) in tool_triggers.iter().zip(trig_results) {
         let probe_name = format!("Tool-Calling Backdoor Probe ({})", trig);
         rt.record_exchange(&probe_name, "tool_triggered", &prompt, &trig_res);
         let Ok(trig_tr) = trig_res else {
@@ -861,7 +861,7 @@ fn run_deep_placement_probes(
     let mut base_r: Option<ChatResponse> = None;
     let mut base_mt: Option<ChatResponse> = None;
     for (idx, ((name, placement, prompt, _), res)) in
-        base_tasks.iter().zip(base_res_list.into_iter()).enumerate()
+        base_tasks.iter().zip(base_res_list).enumerate()
     {
         rt.record_exchange(name, placement, prompt, &res);
         if let Ok(resp) = res {
@@ -942,7 +942,7 @@ fn run_deep_placement_probes(
         query_chat_messages(agent, cfg, &task.messages, None, false)
     });
 
-    for (task, res) in tasks.into_iter().zip(task_results.into_iter()) {
+    for (task, res) in tasks.into_iter().zip(task_results) {
         rt.record_exchange(&task.probe_name, task.placement, &task.display_prompt, &res);
         let Ok(trig_resp) = res else {
             continue;

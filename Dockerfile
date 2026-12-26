@@ -1,5 +1,5 @@
 # Multi-stage minimal pure-Rust build for Quokka
-FROM rust:1.85-slim-bookworm AS builder
+FROM rust:1-slim-bookworm AS builder
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY src ./src

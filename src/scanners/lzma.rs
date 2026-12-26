@@ -275,9 +275,7 @@ impl Lzma1State {
         self.align_decoder = [PROB_INIT; 1 << NUM_ALIGN_BITS];
         self.match_len_decoder.reset();
         self.rep_len_decoder.reset();
-        for slot in &mut self.lit_probs {
-            *slot = [PROB_INIT; 0x300];
-        }
+        self.lit_probs.fill([PROB_INIT; 0x300]);
     }
 
     fn decode_literal(
