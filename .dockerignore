@@ -1,0 +1,20 @@
+# Keep Docker build context minimal and reproducible
+target/
+.git/
+.github/
+.gitignore
+*.log
+*.sarif
+*.cdx.json
+*.swp
+*.swo
+.DS_Store
+.venv/
+__pycache__/
+Formula/
+tests/
+action.yml
+pyproject.toml
+Dockerfile
+.dockerignore
+README.md

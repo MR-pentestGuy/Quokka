@@ -1,0 +1,8 @@
+/target
+*.profraw
+*.profdata
+.DS_Store
+*.swp
+reports/
+demo-trojan-model/
+demo-clean/

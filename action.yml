@@ -1,0 +1,353 @@
+# Quokka GitHub Action (Composite)
+#
+# Required workflow permissions when `upload-sarif` is enabled (the default):
+#   permissions:
+#     contents: read
+#     security-events: write  # Needed by github/codeql-action/upload-sarif
+name: "Quokka AI Model Security Scan"
+description: "Zero-execution security scanner and backdoor forensics engine for open-weight AI models (Safetensors, GGUF, PyTorch, Hugging Face, ONNX, Keras, Ollama)."
+branding:
+  icon: "shield"
+  color: "blue"
+
+inputs:
+  target:
+    description: "Local path, Hugging Face repo (hf://owner/repo), or Ollama model (ollama://name)"
+    required: true
+  version:
+    description: "Quokka release tag to download (e.g. 'v0.1.0'), 'latest', or 'source' to build from source"
+    required: false
+    default: "latest"
+  depth:
+    description: "Static scan depth: fast or deep"
+    required: false
+    default: "deep"
+  base:
+    description: "Optional upstream base model path for surgical tampering & tokenizer diffing"
+    required: false
+    default: ""
+  config:
+    description: "Optional path to a custom .quokka.toml policy file"
+    required: false
+    default: ""
+  trust-local-config:
+    description: "Opt in to loading .quokka.toml/.quokkaignore discovered inside the scanned target (true/false)"
+    required: false
+    default: "false"
+  remote-deep:
+    description: "Enable selective remote deep forensics on hf:// targets (true/false)"
+    required: false
+    default: "false"
+  sample-mib:
+    description: "Optional maximum MiB sampled per tensor during deep forensics"
+    required: false
+    default: ""
+  no-hash:
+    description: "Skip SHA-256 hashing of scanned files for maximum speed (true/false)"
+    required: false
+    default: "false"
+  fail-on:
+    description: "Fail CI if finding severity meets threshold (critical, high, medium, low, or empty for verdict default)"
+    required: false
+    default: "high"
+  sarif-output:
+    description: "Path to write SARIF 2.1.0 report"
+    required: false
+    default: "quokka.sarif"
+  upload-sarif:
+    description: "Upload SARIF report to GitHub Code Scanning (true/false; requires `security-events: write`)"
+    required: false
+    default: "true"
+  hf-token:
+    description: "Optional Hugging Face token for gated/private repositories"
+    required: false
+    default: ""
+
+outputs:
+  verdict:
+    description: "Overall Quokka security verdict (SAFE, LOW RISK, SUSPICIOUS, MALICIOUS, or UNKNOWN)"
+    value: ${{ steps.scan.outputs.verdict }}
+  findings-count:
+    description: "Number of active (non-suppressed) security and forensics findings detected"
+    value: ${{ steps.scan.outputs.findings-count }}
+  sarif-file:
+    description: "Path to the emitted SARIF 2.1.0 report file (empty if not generated)"
+    value: ${{ steps.scan.outputs.sarif-file }}
+  exit-code:
+    description: "Exit code returned by Quokka (0=safe/below fail-on, 1=suspicious, 2=malicious/fail-on met, 3=runtime error)"
+    value: ${{ steps.scan.outputs.exit-code }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Resolve Quokka binary
+      id: resolve
+      shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+        ACTION_PATH: ${{ github.action_path }}
+        ACTION_REPO: ${{ github.action_repository }}
+        RUNNER_OS_NAME: ${{ runner.os }}
+        RUNNER_ARCH_NAME: ${{ runner.arch }}
+        RUNNER_TEMP_DIR: ${{ runner.temp }}
+      run: |
+        set -euo pipefail
+
+        fallback_source() {
+          local reason="$1"
+          echo "::notice::${reason}; falling back to building Quokka from source."
+          if [ "$RUNNER_OS_NAME" = "Windows" ]; then
+            echo "quokka-bin=${ACTION_PATH}/target/release/quokka.exe" >> "$GITHUB_OUTPUT"
+          else
+            echo "quokka-bin=${ACTION_PATH}/target/release/quokka" >> "$GITHUB_OUTPUT"
+          fi
+          echo "from-source=true" >> "$GITHUB_OUTPUT"
+          exit 0
+        }
+
+        if [ "$INPUT_VERSION" = "source" ]; then
+          fallback_source "version='source' requested"
+        fi
+
+        if [ "$INPUT_VERSION" != "latest" ] && ! [[ "$INPUT_VERSION" =~ ^v?[0-9A-Za-z._-]+$ ]]; then
+          echo "::error::Invalid version input '${INPUT_VERSION}'. Expected 'latest', 'source', or a valid release tag." >&2
+          exit 1
+        fi
+
+        TARGETS=()
+        case "${RUNNER_OS_NAME}:${RUNNER_ARCH_NAME}" in
+          Linux:X64)
+            TARGETS=("x86_64-unknown-linux-musl")
+            ;;
+          Linux:ARM64)
+            TARGETS=("aarch64-unknown-linux-musl" "aarch64-unknown-linux-gnu")
+            ;;
+          macOS:X64)
+            TARGETS=("x86_64-apple-darwin")
+            ;;
+          macOS:ARM64)
+            TARGETS=("aarch64-apple-darwin")
+            ;;
+          *)
+            fallback_source "Prebuilt tarball download is configured for Linux/macOS (runner: ${RUNNER_OS_NAME}/${RUNNER_ARCH_NAME})"
+            ;;
+        esac
+
+        REPO="${ACTION_REPO:-MR-pentestGuy/Quokka}"
+        if [ "$INPUT_VERSION" = "latest" ]; then
+          BASE_URL="https://github.com/${REPO}/releases/latest/download"
+        else
+          BASE_URL="https://github.com/${REPO}/releases/download/${INPUT_VERSION}"
+        fi
+
+        DL_DIR="${RUNNER_TEMP_DIR}/quokka-release-${RANDOM}"
+        mkdir -p "$DL_DIR"
+        SUMS_FILE="${DL_DIR}/SHA256SUMS.txt"
+
+        if ! curl --proto '=https' --tlsv1.2 -fsSL "${BASE_URL}/SHA256SUMS.txt" -o "$SUMS_FILE"; then
+          fallback_source "Prebuilt release checksums not available at ${BASE_URL}/SHA256SUMS.txt"
+        fi
+
+        EXPECTED_HASH=""
+        ASSET_NAME=""
+        for T in "${TARGETS[@]}"; do
+          MATCH_LINE="$(awk -v suffix="-${T}.tar.gz" '
+            {
+              gsub(/^\*/, "", $2);
+              if (length($2) >= length(suffix) && substr($2, length($2) - length(suffix) + 1) == suffix) {
+                print $1, $2;
+                exit;
+              }
+            }
+          ' "$SUMS_FILE" || true)"
+          if [ -n "$MATCH_LINE" ]; then
+            EXPECTED_HASH="${MATCH_LINE%% *}"
+            ASSET_NAME="${MATCH_LINE#* }"
+            break
+          fi
+        done
+
+        if [ -z "$ASSET_NAME" ] || [ -z "$EXPECTED_HASH" ]; then
+          fallback_source "No matching prebuilt tarball found in SHA256SUMS.txt for ${RUNNER_OS_NAME}/${RUNNER_ARCH_NAME}"
+        fi
+
+        if ! [[ "$ASSET_NAME" =~ ^quokka-[0-9A-Za-z._-]+\.tar\.gz$ ]] || ! [[ "$EXPECTED_HASH" =~ ^[0-9a-fA-F]{64}$ ]]; then
+          echo "::error::Refusing to download malformed SHA256SUMS.txt entry: ${ASSET_NAME}" >&2
+          exit 1
+        fi
+
+        ARCHIVE_PATH="${DL_DIR}/${ASSET_NAME}"
+        if ! curl --proto '=https' --tlsv1.2 -fsSL "${BASE_URL}/${ASSET_NAME}" -o "$ARCHIVE_PATH"; then
+          fallback_source "Prebuilt release asset not available at ${BASE_URL}/${ASSET_NAME}"
+        fi
+
+        if command -v sha256sum >/dev/null 2>&1; then
+          ACTUAL_HASH="$(sha256sum "$ARCHIVE_PATH" | awk '{print $1}')"
+        else
+          ACTUAL_HASH="$(shasum -a 256 "$ARCHIVE_PATH" | awk '{print $1}')"
+        fi
+
+        EXPECTED_LOWER="$(printf '%s' "$EXPECTED_HASH" | tr '[:upper:]' '[:lower:]')"
+        ACTUAL_LOWER="$(printf '%s' "$ACTUAL_HASH" | tr '[:upper:]' '[:lower:]')"
+        if [ "$ACTUAL_LOWER" != "$EXPECTED_LOWER" ]; then
+          echo "::error::SHA-256 verification failed for ${ASSET_NAME}! Expected ${EXPECTED_LOWER}, got ${ACTUAL_LOWER}." >&2
+          exit 1
+        fi
+
+        tar -xzf "$ARCHIVE_PATH" -C "$DL_DIR" quokka
+        chmod +x "${DL_DIR}/quokka"
+        "${DL_DIR}/quokka" --version
+
+        echo "quokka-bin=${DL_DIR}/quokka" >> "$GITHUB_OUTPUT"
+        echo "from-source=false" >> "$GITHUB_OUTPUT"
+
+    - name: Ensure Rust toolchain
+      if: steps.resolve.outputs.from-source == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        if ! command -v cargo >/dev/null 2>&1; then
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+        fi
+
+    - name: Cache Cargo build artifacts
+      if: steps.resolve.outputs.from-source == 'true'
+      uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: ${{ github.action_path }}
+
+    - name: Build Quokka from source
+      if: steps.resolve.outputs.from-source == 'true'
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        cargo build --release --locked --manifest-path "${ACTION_PATH}/Cargo.toml"
+
+    - name: Run Quokka scan
+      id: scan
+      shell: bash
+      env:
+        QUOKKA_BIN: ${{ steps.resolve.outputs.quokka-bin }}
+        HF_TOKEN: ${{ inputs.hf-token }}
+        INPUT_TARGET: ${{ inputs.target }}
+        INPUT_DEPTH: ${{ inputs.depth }}
+        INPUT_BASE: ${{ inputs.base }}
+        INPUT_CONFIG: ${{ inputs.config }}
+        INPUT_TRUST_LOCAL_CONFIG: ${{ inputs.trust-local-config }}
+        INPUT_REMOTE_DEEP: ${{ inputs.remote-deep }}
+        INPUT_SAMPLE_MIB: ${{ inputs.sample-mib }}
+        INPUT_NO_HASH: ${{ inputs.no-hash }}
+        INPUT_SARIF_OUTPUT: ${{ inputs.sarif-output }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        set -euo pipefail
+
+        ARGS=(
+          scan "$INPUT_TARGET"
+          --depth "$INPUT_DEPTH"
+          --format sarif
+          --output "$INPUT_SARIF_OUTPUT"
+        )
+        if [ -n "$INPUT_BASE" ]; then
+          ARGS+=(--base "$INPUT_BASE")
+        fi
+        if [ -n "$INPUT_CONFIG" ]; then
+          ARGS+=(--config "$INPUT_CONFIG")
+        fi
+        if [ "$INPUT_TRUST_LOCAL_CONFIG" = "true" ]; then
+          ARGS+=(--trust-local-config)
+        fi
+        if [ "$INPUT_REMOTE_DEEP" = "true" ]; then
+          ARGS+=(--remote-deep)
+        fi
+        if [ -n "$INPUT_SAMPLE_MIB" ]; then
+          ARGS+=(--sample-mib "$INPUT_SAMPLE_MIB")
+        fi
+        if [ "$INPUT_NO_HASH" = "true" ]; then
+          ARGS+=(--no-hash)
+        fi
+        if [ -n "$INPUT_FAIL_ON" ]; then
+          ARGS+=(--fail-on "$INPUT_FAIL_ON")
+        fi
+
+        set +e
+        "$QUOKKA_BIN" "${ARGS[@]}"
+        EXIT_CODE=$?
+        set -e
+
+        VERDICT="UNKNOWN"
+        FINDINGS_COUNT="0"
+        SARIF_FILE=""
+
+        if [ -f "$INPUT_SARIF_OUTPUT" ]; then
+          SARIF_FILE="$INPUT_SARIF_OUTPUT"
+          if command -v jq >/dev/null 2>&1; then
+            VERDICT="$(jq -r '.runs[0].invocations[0].properties.verdict // .verdict // "UNKNOWN"' "$INPUT_SARIF_OUTPUT" 2>/dev/null || echo "UNKNOWN")"
+            FINDINGS_COUNT="$(jq -r '
+              if .runs then
+                ([(.runs[0].results // [])[] | select((.suppressions // []) | length == 0)] | length)
+              elif .findings then
+                (.findings | length)
+              else
+                0
+              end
+            ' "$INPUT_SARIF_OUTPUT" 2>/dev/null || echo "0")"
+          elif command -v python3 >/dev/null 2>&1; then
+            PARSED="$(python3 - "$INPUT_SARIF_OUTPUT" <<'PY'
+        import json, sys
+        try:
+            with open(sys.argv[1], "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+            if "runs" in data and data["runs"]:
+                run0 = data["runs"][0]
+                invs = run0.get("invocations") or []
+                props = invs[0].get("properties", {}) if invs else {}
+                verdict = props.get("verdict") or "UNKNOWN"
+                results = run0.get("results") or []
+                active = [r for r in results if not r.get("suppressions")]
+                print(f"{verdict}\t{len(active)}")
+            else:
+                verdict = data.get("verdict") or "UNKNOWN"
+                findings = data.get("findings") or []
+                print(f"{verdict}\t{len(findings)}")
+        except Exception:
+            print("UNKNOWN\t0")
+        PY
+            )"
+            VERDICT="${PARSED%%$'\t'*}"
+            FINDINGS_COUNT="${PARSED#*$'\t'}"
+          fi
+        fi
+
+        {
+          echo "verdict=${VERDICT}"
+          echo "findings-count=${FINDINGS_COUNT}"
+          echo "sarif-file=${SARIF_FILE}"
+          echo "exit-code=${EXIT_CODE}"
+        } >> "$GITHUB_OUTPUT"
+
+        {
+          echo "### Quokka AI Model Security Scan"
+          echo ""
+          echo "| Field | Value |"
+          echo "| --- | --- |"
+          echo "| Target | \`${INPUT_TARGET}\` |"
+          echo "| Verdict | **${VERDICT}** |"
+          echo "| Active Findings | \`${FINDINGS_COUNT}\` |"
+          echo "| SARIF Report | \`${SARIF_FILE:-none}\` |"
+          echo "| Exit Code | \`${EXIT_CODE}\` |"
+        } >> "$GITHUB_STEP_SUMMARY"
+
+        exit "$EXIT_CODE"
+
+    # Requires `permissions: { security-events: write }` in the calling workflow job.
+    # Guarded with `hashFiles(...) != ''` so upload is skipped cleanly if the scan
+    # failed before producing the SARIF output file.
+    - name: Upload SARIF to GitHub Code Scanning
+      if: always() && inputs.upload-sarif == 'true' && hashFiles(inputs.sarif-output) != ''
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: ${{ inputs.sarif-output }}

@@ -1,0 +1,46 @@
+[package]
+name = "quokka"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+description = "Open-source security scanner and backdoor forensics engine for open-weight AI models"
+license = "Apache-2.0"
+readme = "README.md"
+keywords = ["ai-security", "llm", "safetensors", "gguf", "malware-scanner"]
+categories = ["command-line-utilities", "development-tools::testing"]
+
+[[bin]]
+name = "quokka"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0"
+base64 = "0.22"
+bzip2 = "0.5"
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4.5", features = ["derive", "env"] }
+colored = "2.1"
+crossterm = "0.28"
+flate2 = { version = "1.0", default-features = false, features = ["rust_backend"] }
+memmap2 = "0.9"
+ratatui = "0.29"
+rayon = "1.10"
+regex = "1.11"
+ruzstd = "0.7"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+tar = "0.4"
+toml = "0.8"
+ureq = { version = "2.12", default-features = false, features = ["tls", "json", "gzip"] }
+walkdir = "2.5"
+zip = { version = "2.2", default-features = false, features = ["deflate", "bzip2", "zstd"] }
+
+[dev-dependencies]
+tempfile = "3.14"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+opt-level = 3
