@@ -15,13 +15,13 @@
 //!   outlier spikes.
 //!
 //! ## Pure-Rust Exact Dequantizers
-//! - **GGML Formats**: [`quant::dequantize_gguf_elements`]
+//! - **GGML Formats**: [`crate::forensics::quant::dequantize_gguf_elements`]
 //!   decodes `F32`, `F16`, `BF16`, `F64`, `Q4_0`, `Q4_1`, `Q5_0`, `Q5_1`, `Q8_0`, `Q2_K`, `Q3_K`,
 //!   `Q4_K`, `Q5_K`, `Q6_K`, `Q8_K`, and `IQ4_NL` blocks directly from memory-mapped bytes with
 //!   overflow-checked range validation.
-//! - **Apple MLX Affine Format**: [`quant::resolve_mlx_quant_spec`],
-//!   [`quant::dequantize_mlx_row`], and
-//!   [`quant::dequantize_mlx_matrix`] decode 2/4/8-bit
+//! - **Apple MLX Affine Format**: [`crate::forensics::quant::resolve_mlx_quant_spec`],
+//!   [`crate::forensics::quant::dequantize_mlx_row`], and
+//!   [`crate::forensics::quant::dequantize_mlx_matrix`] decode 2/4/8-bit
 //!   LSB-packed `U32` weight words with per-group `scales` and `biases` (`w = q * scale + bias`).
 
 use crate::forensics::dtype::{bf16_to_f32, f16_to_f32, FloatDtype};
